@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>TFT Live Coach v2 (iOS)</title>
+  <style>
+    :root {
+      --bg:#0e1117; --card:#161b22; --text:#e6edf3; --muted:#8b949e;
+      --acc:#58a6ff; --ok:#3fb950; --warn:#d29922; --border:#30363d; --chip:#21262d;
+    }
+    body { margin:0; font-family:-apple-system,system-ui,sans-serif; background:var(--bg); color:var(--text); padding:14px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:12px; margin-bottom:12px; }
+    h1 { font-size:18px; margin:0 0 10px; }
+    h2 { font-size:14px; margin:0 0 8px; color:var(--acc); }
+    .grid { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; }
+    .comp-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:6px; }
+    label { display:block; font-size:12px; color:var(--muted); margin-bottom:4px; }
+    input, select, button, textarea {
+      width:100%; box-sizing:border-box; padding:9px; border-radius:8px;
+      border:1px solid var(--border); background:#0d1117; color:var(--text); font-size:14px;
+    }
+    button { background:var(--acc); color:#06101a; font-weight:700; border:none; cursor:pointer; }
+    button.ghost { background:var(--chip); color:var(--text); border:1px solid var(--border); font-weight:600; }
+    button.active { background:var(--ok); color:#06101a; }
+    .call { font-size:14px; line-height:1.45; font-weight:600; padding:10px; border-radius:8px; background:#0d1117; border-left:4px solid var(--acc); }
+    .pill { display:inline-block; padding:4px 8px; border-radius:999px; font-size:12px; background:var(--chip); margin:2px; border:1px solid var(--border); }
+    .pill.ready { border-color:var(--ok); color:#7ee787; }
+    .row { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; }
+    .row > button { flex:1 1 110px; }
+    .comp-item { padding:8px; border-radius:8px; background:#0d1117; border:1px solid var(--border); margin-top:6px; font-size:13px; }
+    .status { font-size:12px; color:#7ee787; min-height:16px; margin-top:6px; }
+  </style>
+</head>
+<body>
+  <h1>TFT Live Coach v2 — Econ, Meta & Item Craft</h1>
+
+  <div class="card">
+    <div class="grid">
+      <div><label>Stage</label><input id="stage" value="3-2" /></div>
+      <div><label>Level</label><input id="level" type="number" min="2" max="10" value="6" /></div>
+      <div><label>Gold</label><input id="gold" type="number" min="0" max="120" value="34" /></div>
+      <div><label>HP</label><input id="hp" type="number" min="0" max="100" value="78" /></div>
+      <div>
+        <label>Trạng thái chuỗi</label>
+        <select id="streakType">
+          <option value="win">Chuỗi thắng</option>
+          <option value="loss">Chuỗi thua</option>
+          <option value="none">Không chuỗi</option>
+        </select>
+      </div>
+      <div><label>Số trận chuỗi</label><input id="streakNum" type="number" min="0" max="15" value="3" /></div>
+    </div>
+    <div class="row">
+      <button onclick="calc()">Cập nhật Call</button>
+      <button onclick="stepRound(1)" style="background:var(--ok)">+1 Round (Win)</button>
+      <button onclick="stepRound(-1)" style="background:var(--warn)">+1 Round (Loss)</button>
+    </div>
+    <div id="callBox" class="call" style="margin-top:10px;">Đang tải...</div>
+  </div>
+
+  <div class="card">
+    <h2>4 Khung bài Meta (chuyển nhanh)</h2>
+    <div id="compButtons" class="comp-grid"></div>
+    <div id="compDetail" class="comp-item"></div>
+    <div class="row">
+      <button class="ghost" onclick="copyPrompt()">Copy Prompt kèm ảnh chụp màn hình</button>
+    </div>
+    <textarea id="promptPreview" rows="5" style="margin-top:8px;font-size:12px;" readonly></textarea>
+    <div id="copyStatus" class="status"></div>
+  </div>
+
+  <div class="card">
+    <h2>Bộ tính ghép trang bị từ đồ thành phần</h2>
+    <div id="compPool" style="margin-bottom:8px;"></div>
+    <div class="row">
+      <button class="ghost" onclick="clearComponents()">Xoá đồ đã chọn</button>
+      <button class="ghost" onclick="calc()">Tính lại đồ ghép</button>
+    </div>
+    <div id="craftResult" style="margin-top:8px;"></div>
+  </div>
+
+  <script>
+    const META_COMPS = [
+      {
+        id: "fast8",
+        name: "Fast 8 Flex",
+        tempo: "Lên 8 ở 4-1/4-2",
+        carry: "Carry 4 vàng AP/AD",
+        items: ["Jeweled Gauntlet", "Hand of Justice", "Sunfire Cape"],
+        pos: "Carry góc xa nguồn khống chế; tank chính giữa hàng đầu."
+      },
+      {
+        id: "reroll2",
+        name: "Reroll 2-Cost",
+        tempo: "Slow roll mốc 50g ở Lv6",
+        carry: "Carry 2 vàng 3★",
+        items: ["Infinity Edge", "Last Whisper", "Gargoyle Stoneplate"],
+        pos: "Đặt carry cùng cánh với tank phụ để dồn sát thương nhanh."
+      },
+      {
+        id: "reroll3",
+        name: "Reroll 3-Cost",
+        tempo: "Roll mạnh ở Lv7 (3-5/4-1)",
+        carry: "Carry 3 vàng 3★",
+        items: ["Guinsoo's Rageblade", "Bloodthirster", "Crownguard"],
+        pos: "Giữ carry cách 1 ô khỏi biên; chia 2 tank chống sốc."
+      },
+      {
+        id: "level9",
+        name: "Bill Gates / Lv9",
+        tempo: "Giữ eco/streak lên 9",
+        carry: "Carry 5 vàng 2★",
+        items: ["Adaptive Helm", "Morellonomicon", "Warmog's Armor"],
+        pos: "Tách đội hình chống AoE, ưu tiên frontline câu giờ."
+      }
+    ];
+
+    const COMPONENTS = [
+      { key: "BF", label: "Kiếm BF" },
+      { key: "ROD", label: "Gậy Quá Khổ" },
+      { key: "BOW", label: "Cung Gỗ" },
+      { key: "TEAR", label: "Nước Mắt" },
+      { key: "VEST", label: "Giáp Lưới" },
+      { key: "CLOAK", label: "Áo Choàng" },
+      { key: "BELT", label: "Đai Khổng Lồ" },
+      { key: "GLOVE", label: "Găng Đấu Tập" }
+    ];
+
+    const RECIPES = [
+      { name: "Infinity Edge", pair: ["BF", "GLOVE"] },
+      { name: "Bloodthirster", pair: ["BF", "CLOAK"] },
+      { name: "Jeweled Gauntlet", pair: ["ROD", "GLOVE"] },
+      { name: "Morellonomicon", pair: ["ROD", "BELT"] },
+      { name: "Guinsoo's Rageblade", pair: ["ROD", "BOW"] },
+      { name: "Last Whisper", pair: ["BOW", "GLOVE"] },
+      { name: "Adaptive Helm", pair: ["TEAR", "CLOAK"] },
+      { name: "Hand of Justice", pair: ["TEAR", "GLOVE"] },
+      { name: "Sunfire Cape", pair: ["VEST", "BELT"] },
+      { name: "Gargoyle Stoneplate", pair: ["VEST", "CLOAK"] },
+      { name: "Crownguard", pair: ["VEST", "ROD"] },
+      { name: "Warmog's Armor", pair: ["BELT", "BELT"] }
+    ];
+
+    let selectedCompId = localStorage.getItem("tft_comp_id") || META_COMPS[0].id;
+    let selectedComponents = JSON.parse(localStorage.getItem("tft_comp_pool") || '["ROD","GLOVE","BELT"]');
+
+    const interest = g => Math.min(5, Math.floor(Math.max(0, g) / 10));
+    const streakGold = (type, n) => {
+      if (type === "none" || n < 2) return 0;
+      if (n >= 5) return 3;
+      if (n >= 4) return 2;
+      return 1;
+    };
+
+    function renderCompButtons() {
+      const box = document.getElementById("compButtons");
+      box.innerHTML = META_COMPS.map(c =>
+        `<button class="${c.id === selectedCompId ? "active" : "ghost"}" onclick="selectComp('${c.id}')">${c.name}</button>`
+      ).join("");
+    }
+
+    function selectComp(id) {
+      selectedCompId = id;
+      localStorage.setItem("tft_comp_id", id);
+      renderCompButtons();
+      calc();
+    }
+
+    function renderComponentPool() {
+      const counts = {};
+      selectedComponents.forEach(k => counts[k] = (counts[k] || 0) + 1);
+      const box = document.getElementById("compPool");
+      box.innerHTML = COMPONENTS.map(c => {
+        const n = counts[c.key] || 0;
+        return `<span class="pill ${n ? "ready" : ""}" onclick="addComponent('${c.key}')">${c.label} (${n})</span>`;
+      }).join("");
+    }
+
+    function addComponent(key) {
+      selectedComponents.push(key);
+      localStorage.setItem("tft_comp_pool", JSON.stringify(selectedComponents));
+      renderComponentPool();
+      calc();
+    }
+
+    function clearComponents() {
+      selectedComponents = [];
+      localStorage.setItem("tft_comp_pool", "[]");
+      renderComponentPool();
+      calc();
+    }
+
+    function getCraftableItems() {
+      const pool = [...selectedComponents];
+      const craftable = [];
+      for (const r of RECIPES) {
+        const [a, b] = r.pair;
+        const idxA = pool.indexOf(a);
+        if (idxA === -1) continue;
+        const copy = [...pool];
+        copy.splice(idxA, 1);
+        const idxB = copy.indexOf(b);
+        if (idxB !== -1) craftable.push(r.name);
+      }
+      return [...new Set(craftable)];
+    }
+
+    function stepRound(dir) {
+      const typeEl = document.getElementById("streakType");
+      const numEl = document.getElementById("streakNum");
+      const hpEl = document.getElementById("hp");
+      const goldEl = document.getElementById("gold");
+
+      let n = Number(numEl.value || 0);
+      const prevDir = Number(numEl.dataset.prevDir || (typeEl.value === "loss" ? -1 : 1));
+      if (dir > 0) {
+        typeEl.value = "win";
+        n = prevDir > 0 ? n + 1 : 1;
+        numEl.dataset.prevDir = "1";
+      } else {
+        typeEl.value = "loss";
+        n = prevDir < 0 ? n + 1 : 1;
+        numEl.dataset.prevDir = "-1";
+        hpEl.value = Math.max(0, Number(hpEl.value) - 8);
+      }
+      numEl.value = n;
+
+      const g = Number(goldEl.value || 0);
+      goldEl.value = g + 5 + interest(g) + streakGold(typeEl.value, n);
+      calc();
+    }
+
+    function buildPrompt(comp, craftable) {
+      const stage = document.getElementById("stage").value.trim();
+      const level = document.getElementById("level").value;
+      const gold = document.getElementById("gold").value;
+      const hp = document.getElementById("hp").value;
+      const type = document.getElementById("streakType").value;
+      const sNum = document.getElementById("streakNum").value;
+      return [
+        "Phân tích ảnh chụp màn hình TFT đính kèm cho tôi:",
+        `- Trạng thái: Stage ${stage}, Lv ${level}, ${gold}g, ${hp} HP, chuỗi ${type} (${sNum}).`,
+        `- Khung bài mục tiêu: ${comp.name} (Carry: ${comp.carry}, Đồ ưu tiên: ${comp.items.join(", ")}).`,
+        `- Đồ thành phần đang có: ${selectedComponents.join(", ") || "không có"}.`,
+        `- Đồ có thể ghép ngay: ${craftable.join(", ") || "chưa đủ cặp"}.`,
+        "Trả lời ngắn gọn: (1) Nên ghép đồ gì ngay, (2) Đổi vị trí tướng nào, (3) Roll hay lên cấp/giữ eco round này."
+      ].join("\n");
+    }
+
+    async function copyPrompt() {
+      const text = document.getElementById("promptPreview").value;
+      const status = document.getElementById("copyStatus");
+      try {
+        await navigator.clipboard.writeText(text);
+        status.textContent = "Đã copy prompt. Dán vào chat kèm ảnh chụp màn hình TFT.";
+      } catch {
+        const ta = document.getElementById("promptPreview");
+        ta.focus();
+        ta.select();
+        status.textContent = "Trình duyệt chặn clipboard tự động — prompt đã được bôi đen để copy thủ công.";
+      }
+    }
+
+    function calc() {
+      const stage = document.getElementById("stage").value.trim();
+      const level = Number(document.getElementById("level").value);
+      const gold = Number(document.getElementById("gold").value);
+      const hp = Number(document.getElementById("hp").value);
+      const type = document.getElementById("streakType").value;
+      const sNum = Number(document.getElementById("streakNum").value);
+      const comp = META_COMPS.find(c => c.id === selectedCompId) || META_COMPS[0];
+
+      const inc = interest(gold) + streakGold(type, sNum);
+      const advice = [];
+      if (hp <= 35) advice.push("Xả vàng giữ máu, bỏ mốc 50g nếu cần.");
+      else if (gold >= 50) advice.push("Giữ eco 50g; chỉ roll phần dư hoặc lên cấp đúng nhịp.");
+      else advice.push("Ưu tiên chạm mốc lợi tức gần nhất trước khi roll.");
+
+      if (type === "loss" && sNum >= 3) advice.push("Chuỗi thua đẹp: hạn chế roll sớm.");
+      if (type === "win" && sNum >= 3) advice.push("Bảo vệ chuỗi thắng: slam đồ giữ form.");
+      if (stage.startsWith("3-") && level < 6) advice.push("Cân nhắc lên 6.");
+      if (stage.startsWith("4-") && level < 8) advice.push("Nhịp Fast 8: cân nhắc lên 8.");
+
+      document.getElementById("callBox").innerHTML =
+        `Thu nhập ước tính: +${5 + inc}g (lãi ${interest(gold)}g + chuỗi ${streakGold(type, sNum)}g)<br>${advice.join(" ")}`;
+
+      const craftable = getCraftableItems();
+      const matchedCore = comp.items.filter(i => craftable.includes(i));
+
+      document.getElementById("compDetail").innerHTML =
+        `<div><b>${comp.name}</b> — ${comp.tempo}</div>` +
+        `<div>Carry: ${comp.carry}</div>` +
+        `<div>Đồ core: ${comp.items.map(i => `<span class="pill ${craftable.includes(i) ? "ready" : ""}">${i}</span>`).join("")}</div>` +
+        `<div style="color:var(--muted);margin-top:4px;">Xếp bài: ${comp.pos}</div>`;
+
+      document.getElementById("craftResult").innerHTML = craftable.length
+        ? `<div><b>Ghép được ngay:</b> ${craftable.map(i => `<span class="pill ready">${i}</span>`).join("")}</div>` +
+          (matchedCore.length ? `<div style="margin-top:4px;color:#7ee787;font-size:12px;">Khớp core khung bài: ${matchedCore.join(", ")}</div>` : "")
+        : `<div style="color:var(--muted);font-size:13px;">Chưa đủ cặp thành phần để ghép đồ hoàn chỉnh.</div>`;
+
+      document.getElementById("promptPreview").value = buildPrompt(comp, craftable);
+    }
+
+    renderCompButtons();
+    renderComponentPool();
+    calc();
+  </script>
+</body>
+</html>
